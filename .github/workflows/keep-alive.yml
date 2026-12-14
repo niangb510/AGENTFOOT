@@ -1,0 +1,30 @@
+# Garde le projet Supabase « AGENT FOOT » actif (offre gratuite = pause après 7 jours sans activité).
+# L'URL et la clé publique (publishable) ci-dessous sont faites pour être publiques :
+# elles ne permettent que de LIRE la table site_data.
+
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    - cron: "43 7 */3 * *"   # tous les 3 jours à 7h43 UTC (8h43 heure de Paris en hiver)
+  workflow_dispatch:          # lancement manuel possible depuis l'onglet Actions
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lecture simple de site_data
+        env:
+          SUPABASE_URL: https://sknyzontcxwohnjuvztb.supabase.co
+          SUPABASE_KEY: sb_publishable_f0BbCqCG6O54ihvu6Z4RXw_H11jYTEX
+        run: |
+          status=$(curl -s -o response.json -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/site_data?select=key&limit=1" \
+            -H "apikey: $SUPABASE_KEY")
+          echo "Code HTTP : $status"
+          cat response.json; echo
+          if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
+            echo "Échec : le projet est peut-être en pause. Relance-le depuis le tableau de bord Supabase."
+            exit 1
+          fi
+          echo "OK : Supabase a bien reçu une activité."
