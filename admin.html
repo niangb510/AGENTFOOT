@@ -214,10 +214,11 @@
         <div id="admin-auth-sec" class="login-box">
             <i class="fa-solid fa-lock" style="font-size: 2.5rem; color: var(--secondary-color); margin-bottom: 15px;"></i>
             <h3>Connexion Administrateur</h3>
-            <p style="font-size: 0.9rem; color: #64748b; margin-bottom: 20px;">Entrez votre code d'accès pour modifier le site.</p>
-            <input type="password" id="admin-passcode" placeholder="Code d'accès..." style="width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; margin-bottom: 15px; text-align: center; font-size: 1.1rem;">
+            <p style="font-size: 0.9rem; color: #64748b; margin-bottom: 20px;">Connectez-vous avec votre compte administrateur pour modifier le site.</p>
+            <input type="email" id="admin-email" placeholder="Adresse e-mail" autocomplete="username" style="width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; margin-bottom: 10px; text-align: center; font-size: 1.05rem;">
+            <input type="password" id="admin-passcode" placeholder="Mot de passe" autocomplete="current-password" style="width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; margin-bottom: 15px; text-align: center; font-size: 1.05rem;">
             <button id="admin-login-btn" class="btn btn-primary" style="width: 100%;">Accéder au Panneau d'Administration</button>
-            <p id="admin-error" style="color: #ef4444; font-size: 0.85rem; margin-top: 10px; display: none;">Code d'accès incorrect.</p>
+            <p id="admin-error" style="color: #ef4444; font-size: 0.85rem; margin-top: 10px; display: none;">E-mail ou mot de passe incorrect.</p>
         </div>
 
         <!-- MAIN ADMIN PANEL CONTAINER -->
@@ -1164,103 +1165,12 @@
                 croppingQueue.shift();
                 processNextInCroppingQueue();
             }
-            // Authentification sécurisée : le mot de passe n'est plus stocké en clair
-            // (hash SHA-256 du code d'accès)
-            const PASSCODE_HASH = "cea83ce05df91056a6f2fc8ff2bd12f8936f92e84517b30e67a2e1495d093e28";
-
-            // Hachage SHA-256 du code d'accès.
-            // crypto.subtle n'existe qu'en contexte sécurisé (HTTPS ou localhost) :
-            // en file:// ou HTTP simple, on bascule sur un SHA-256 100% JavaScript
-            // (même résultat, donc la connexion fonctionne partout).
-            async function sha256(text) {
-                if (window.crypto && crypto.subtle) {
-                    const data = new TextEncoder().encode(text);
-                    const digest = await crypto.subtle.digest('SHA-256', data);
-                    return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-                }
-                return sha256Sync(text);
+            // Authentification : compte Supabase Auth (e-mail + mot de passe).
+            // Seul le compte administrateur autorisé par la base peut écrire dans site_data.
+            function getAuthClient() {
+                return (window.SiteDatabase && window.SiteDatabase.getClient()) || null;
             }
 
-            // Implémentation synchrone de SHA-256 en JavaScript pur
-            // (utilisée quand crypto.subtle est indisponible).
-            // Le texte est d'abord encodé en UTF-8 afin de produire EXACTEMENT le
-            // même résultat que crypto.subtle.digest('SHA-256', TextEncoder).
-            function sha256Sync(text) {
-                function rightRotate(value, amount) {
-                    return (value >>> amount) | (value << (32 - amount));
-                }
-                // UTF-8 : chaque caractère devient ses octets (0-255)
-                let ascii = unescape(encodeURIComponent(String(text)));
-                const mathPow = Math.pow;
-                const maxWord = mathPow(2, 32);
-                let result = '';
-
-                const words = [];
-                const asciiBitLength = ascii.length * 8;
-
-                // Constantes initiales (premiers 32 bits des parties fractionnaires
-                // des racines carrées/cubiques des 8/64 premiers nombres premiers)
-                let hash = sha256Sync.h = sha256Sync.h || [];
-                const k = sha256Sync.k = sha256Sync.k || [];
-                let primeCounter = k.length;
-                const isComposite = {};
-                for (let candidate = 2; primeCounter < 64; candidate++) {
-                    if (!isComposite[candidate]) {
-                        for (let i = 0; i < 313; i += candidate) {
-                            isComposite[i] = candidate;
-                        }
-                        hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
-                        k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
-                    }
-                }
-
-                // Remplissage (padding) conforme au standard
-                ascii += '\x80';
-                while (ascii.length % 64 - 56) ascii += '\x00';
-                for (let i = 0; i < ascii.length; i++) {
-                    // Après encodage UTF-8, chaque charCode est un octet (0-255)
-                    const j = ascii.charCodeAt(i);
-                    words[i >> 2] |= j << ((3 - i) % 4) * 8;
-                }
-                words[words.length] = ((asciiBitLength / maxWord) | 0);
-                words[words.length] = asciiBitLength;
-
-                // Boucle de compression
-                for (let j = 0; j < words.length;) {
-                    const w = words.slice(j, j += 16);
-                    const oldHash = hash;
-                    hash = hash.slice(0, 8);
-                    for (let i = 0; i < 64; i++) {
-                        const w15 = w[i - 15], w2 = w[i - 2];
-                        const a = hash[0], e = hash[4];
-                        const temp1 = hash[7]
-                            + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))
-                            + ((e & hash[5]) ^ (~e & hash[6]))
-                            + k[i]
-                            + (w[i] = (i < 16) ? w[i] : (
-                                w[i - 16]
-                                + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))
-                                + w[i - 7]
-                                + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
-                            ) | 0);
-                        const temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))
-                            + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
-                        hash = [(temp1 + temp2) | 0].concat(hash);
-                        hash[4] = (hash[4] + temp1) | 0;
-                    }
-                    for (let i = 0; i < 8; i++) {
-                        hash[i] = (hash[i] + oldHash[i]) | 0;
-                    }
-                }
-
-                for (let i = 0; i < 8; i++) {
-                    for (let j = 3; j + 1; j--) {
-                        const b = (hash[i] >> (j * 8)) & 255;
-                        result += ((b < 16) ? 0 : '') + b.toString(16);
-                    }
-                }
-                return result;
-            }
             const loginBtn = document.getElementById('admin-login-btn');
             const passInput = document.getElementById('admin-passcode');
             const authSec = document.getElementById('admin-auth-sec');
@@ -1299,39 +1209,65 @@
                 setTimeout(() => { banner.style.display = 'none'; }, 8000);
             });
 
-            if (sessionStorage.getItem('admin_logged') === 'true') {
+            function showAdminPanel() {
                 authSec.style.display = 'none';
                 adminPanel.style.display = 'block';
                 tabControls.style.display = 'flex';
                 loadAdminArticlesList();
+                setTimeout(() => {
+                    if (typeof window.loadAdminPlayersList === 'function') window.loadAdminPlayersList();
+                    if (typeof window.loadAdminServicesList === 'function') window.loadAdminServicesList();
+                    if (typeof loadAgentForm === 'function') loadAgentForm();
+                }, 200);
             }
 
-            loginBtn.addEventListener('click', async () => {
-                const errorEl = document.getElementById('admin-error');
-                let inputHash = '';
+            // Session Supabase déjà ouverte (elle est conservée par le navigateur)
+            (async () => {
+                const c = getAuthClient();
+                if (!c) return;
                 try {
-                    inputHash = await sha256(passInput.value.trim());
+                    const { data } = await c.auth.getSession();
+                    if (data && data.session) showAdminPanel();
                 } catch (err) {
-                    console.error('Erreur de hachage du code d\'accès:', err);
-                    errorEl.textContent = 'Connexion sécurisée requise (HTTPS ou localhost).';
+                    console.error('Erreur de vérification de session:', err);
+                }
+            })();
+
+            const emailInput = document.getElementById('admin-email');
+
+            async function doLogin() {
+                const errorEl = document.getElementById('admin-error');
+                errorEl.style.display = 'none';
+                const c = getAuthClient();
+                if (!c) {
+                    errorEl.textContent = 'Connexion à Supabase indisponible. Rechargez la page.';
                     errorEl.style.display = 'block';
                     return;
                 }
-                if (inputHash === PASSCODE_HASH) {
-                    sessionStorage.setItem('admin_logged', 'true');
-                    authSec.style.display = 'none';
-                    adminPanel.style.display = 'block';
-                    tabControls.style.display = 'flex';
-                    loadAdminArticlesList();
-                    setTimeout(() => {
-                        if (typeof window.loadAdminPlayersList === 'function') window.loadAdminPlayersList();
-                        if (typeof window.loadAdminServicesList === 'function') window.loadAdminServicesList();
-                        if (typeof loadAgentForm === 'function') loadAgentForm();
-                    }, 200);
-                } else {
-                    document.getElementById('admin-error').style.display = 'block';
+                loginBtn.disabled = true;
+                try {
+                    const { error } = await c.auth.signInWithPassword({
+                        email: emailInput.value.trim(),
+                        password: passInput.value
+                    });
+                    if (error) {
+                        errorEl.textContent = 'E-mail ou mot de passe incorrect.';
+                        errorEl.style.display = 'block';
+                        return;
+                    }
+                    passInput.value = '';
+                    showAdminPanel();
+                } catch (err) {
+                    console.error('Erreur de connexion:', err);
+                    errorEl.textContent = 'Erreur de connexion. Vérifiez votre connexion Internet.';
+                    errorEl.style.display = 'block';
+                } finally {
+                    loginBtn.disabled = false;
                 }
-            });
+            }
+
+            loginBtn.addEventListener('click', doLogin);
+            passInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
 
             // Tabs
             const tabBtns = document.querySelectorAll('.tab-btn');
@@ -1353,8 +1289,10 @@
             if (logoutBtn) {
                 logoutBtn.addEventListener('click', () => {
                     if (confirm('Voulez-vous vraiment vous déconnecter du panneau d\'administration ?')) {
-                        sessionStorage.removeItem('admin_logged');
-                        window.location.reload();
+                        const c = getAuthClient();
+                        Promise.resolve(c ? c.auth.signOut() : null)
+                            .catch(err => console.error('Erreur de déconnexion:', err))
+                            .finally(() => window.location.reload());
                     }
                 });
             }
@@ -2456,14 +2394,7 @@
                 reader.readAsText(file);
             });
 
-            // Initialisation des listes au chargement si déjà connecté
-            if (sessionStorage.getItem('admin_logged') === 'true') {
-                setTimeout(() => {
-                    if (typeof window.loadAdminPlayersList === 'function') window.loadAdminPlayersList();
-                    if (typeof window.loadAdminServicesList === 'function') window.loadAdminServicesList();
-                    if (typeof loadAgentForm === 'function') loadAgentForm();
-                }, 300);
-            }
+            // (Le chargement des listes après connexion est géré par showAdminPanel.)
         });
     </script>
 
